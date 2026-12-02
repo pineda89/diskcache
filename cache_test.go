@@ -255,3 +255,35 @@ func TestConcurrentPutGetAcrossRotation(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestFailedExpiryDoesNotJamLaterRotations(t *testing.T) {
+	dir, clk := t.TempDir(), newClock()
+	c := open(t, dir, clk, time.Hour)
+	mustPut(t, c, "a", "1") // partition 10, expires at 12:00
+	clk.advance(time.Hour)
+	mustPut(t, c, "b", "2") // seals 10
+	// Make removing 10's .idx fail: a non-empty directory under its name.
+	idx := filepath.Join(dir, "2026120110.idx")
+	os.Remove(idx)
+	os.MkdirAll(filepath.Join(idx, "x"), 0o755)
+	clk.advance(time.Hour)
+	c.Put("c", []byte("3")) // expiring 10 fails here
+	clk.advance(time.Hour)
+	if err := c.Put("d", []byte("4")); err != nil {
+		t.Fatalf("a failed expiry broke the next rotation: %v", err)
+	}
+	wantGet(t, c, "d", "4")
+}
+
+func TestGetServesReadsWhenSealFails(t *testing.T) {
+	dir, clk := t.TempDir(), newClock()
+	c := open(t, dir, clk, 24*time.Hour)
+	mustPut(t, c, "a", "1")
+	// writeIndex cannot create its .tmp: a directory is in the way.
+	os.Mkdir(filepath.Join(dir, "2026120110.idx.tmp"), 0o755)
+	clk.advance(time.Hour)
+	wantGet(t, c, "a", "1")
+	if err := c.Put("b", []byte("2")); err == nil {
+		t.Fatal("Put must report the failed seal")
+	}
+}

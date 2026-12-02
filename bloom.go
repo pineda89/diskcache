@@ -31,6 +31,10 @@ func newBloom(keys int) *bloom {
 
 // keyHash is the only identity a key has once it is written: the index and
 // the filter store the hash, never the key.
+//
+// shortcut: two keys with the same 64-bit hash return each other's value (odds
+// ~3e-4 with 1e8 keys); store the key in the .dat record and compare it if
+// that ever matters.
 func keyHash(key string) uint64 {
 	h := fnv.New64a()
 	h.Write([]byte(key))

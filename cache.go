@@ -212,14 +212,16 @@ func (c *Cache) rotateLocked(now time.Time) error {
 		c.dat = nil // closed: Put and Get report ErrClosed rather than panic
 		return err
 	}
+	// An expired partition leaves the list even if removing its files fails,
+	// so one bad file cannot stop every later expiry.
 	cutoff := c.cutoff(now)
+	var errs []error
 	for len(c.sealed) > 0 && c.sealed[0].name <= cutoff {
-		if err := errors.Join(c.sealed[0].close(), c.remove(c.sealed[0].name)); err != nil {
-			return err
-		}
+		s := c.sealed[0]
 		c.sealed = c.sealed[1:]
+		errs = append(errs, s.close(), c.remove(s.name))
 	}
-	return nil
+	return errors.Join(errs...)
 }
 
 // Put stores value under key. It does not fsync: this is a cache, and losing
@@ -263,11 +265,14 @@ func (c *Cache) Get(key string) ([]byte, bool, error) {
 		if hourName(now) > c.cur {
 			c.mu.RUnlock()
 			c.mu.Lock()
-			err := c.rotateLocked(now)
-			c.mu.Unlock()
-			if err != nil {
-				return nil, false, err
+			if err := c.rotateLocked(now); err != nil && c.dat != nil {
+				// The seal failed (a full disk, say) but the data is still
+				// there: serve the read and leave the error to Put.
+				value, ok, err := c.getLocked(hash, now)
+				c.mu.Unlock()
+				return value, ok, err
 			}
+			c.mu.Unlock()
 			continue
 		}
 		// The read lock is held through the disk reads, so rotation can
