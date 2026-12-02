@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/pineda89/diskcache"
@@ -30,6 +31,8 @@ var (
 	hours     = flag.Int("hours", 24, "hours to spread the writes over")
 	dir       = flag.String("dir", filepath.Join(os.TempDir(), "diskcache-bench"), "data directory")
 	gets      = flag.Int("gets", 100_000, "hits and misses to time, each")
+	impls     = flag.String("impl", "diskcache,naive", "implementations to run, comma separated")
+	noHeader  = flag.Bool("noheader", false, "print rows only")
 )
 
 type fakeClock struct{ t time.Time }
@@ -38,15 +41,25 @@ func (c *fakeClock) now() time.Time { return c.t }
 
 func main() {
 	flag.Parse()
-	fmt.Printf("%d keys, %d B values, %d hours\n\n", *keys, *valueSize, *hours)
-	fmt.Println("| impl | files | heap B/key | memtable B/key | hit avg | hit p99 | blocks/hit | miss avg | miss p99 | blocks/miss |")
-	fmt.Println("|---|---|---|---|---|---|---|---|---|---|")
-	for _, name := range []string{"diskcache", "naive"} {
+	if !*noHeader {
+		printHeader()
+	}
+	for _, name := range strings.Split(*impls, ",") {
+		if name != "diskcache" && name != "naive" {
+			fmt.Fprintln(os.Stderr, "unknown impl", name)
+			os.Exit(2)
+		}
 		if err := run(name); err != nil {
 			fmt.Fprintln(os.Stderr, name+":", err)
 			os.Exit(1)
 		}
 	}
+}
+
+func printHeader() {
+	fmt.Printf("%d keys, %d B values, %d hours\n\n", *keys, *valueSize, *hours)
+	fmt.Println("| impl | files | heap B/key | memtable B/key | hit avg | hit p99 | blocks/hit | miss avg | miss p99 | blocks/miss |")
+	fmt.Println("|---|---|---|---|---|---|---|---|---|---|")
 }
 
 func run(name string) error {
