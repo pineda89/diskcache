@@ -287,3 +287,20 @@ func TestGetServesReadsWhenSealFails(t *testing.T) {
 		t.Fatal("Put must report the failed seal")
 	}
 }
+
+func TestFailedSealLeavesNoStaleIndex(t *testing.T) {
+	dir, clk := t.TempDir(), newClock()
+	c := open(t, dir, clk, 24*time.Hour)
+	mustPut(t, c, "a", "1")
+	// openSealed cannot reopen the .dat, after writeIndex has succeeded.
+	dat := filepath.Join(dir, "2026120110.dat")
+	os.Chmod(dat, 0o200)
+	t.Cleanup(func() { os.Chmod(dat, 0o644) })
+	clk.advance(time.Hour)
+	if err := c.Put("b", []byte("2")); err == nil {
+		t.Fatal("want the failed seal reported")
+	}
+	if exists(dir, "2026120110.idx") {
+		t.Fatal("a failed seal left an .idx for the partition still open")
+	}
+}

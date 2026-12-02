@@ -119,14 +119,14 @@ func run(name string) error {
 	if err != nil {
 		return err
 	}
-	fmt.Printf("| %s | %d | %.1f | %s | %v | %v | %s | %v | %v | %s |\n",
+	fmt.Printf("| %s | %d | %.1f | %s | %s | %s | %s | %s | %s | %s |\n",
 		name, files, heapPerKey, memtable, hit.avg, hit.p99, hit.blockReads, miss.avg, miss.p99, miss.blockReads)
 	runtime.KeepAlive(s)
 	return nil
 }
 
 type latency struct {
-	avg, p99   time.Duration
+	avg, p99   string
 	blockReads string // index blocks read per Get, diskcache only
 }
 
@@ -152,8 +152,8 @@ func timeGets(s store, dc *diskcache.Cache, keyOf func(int) string, wantHit bool
 	}
 	slices.Sort(took)
 	l := latency{
-		avg:        (total / time.Duration(len(took))).Round(time.Microsecond / 10),
-		p99:        took[len(took)*99/100].Round(time.Microsecond / 10),
+		avg:        micros(total / time.Duration(len(took))),
+		p99:        micros(took[len(took)*99/100]),
 		blockReads: "-",
 	}
 	if dc != nil {
@@ -161,6 +161,9 @@ func timeGets(s store, dc *diskcache.Cache, keyOf func(int) string, wantHit bool
 	}
 	return l, nil
 }
+
+// micros prints a duration in microseconds, so every cell shares one unit.
+func micros(d time.Duration) string { return fmt.Sprintf("%.2f µs", float64(d)/1e3) }
 
 func key(i int) string { return fmt.Sprint("key", i) }
 

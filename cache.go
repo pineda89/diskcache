@@ -41,8 +41,8 @@ type Stats struct {
 	MemtableKeys int   // keys of the open hour, the only ones indexed in memory
 	Sealed       int   // sealed partitions on disk
 	BlockReads   int64 // index blocks read from disk
-	// FalsePositives counts block reads that did not find the key: the
-	// filter said "maybe" and was wrong.
+	// FalsePositives counts the times the filter said "maybe" for a key the
+	// partition does not have.
 	FalsePositives int64
 }
 
@@ -201,16 +201,19 @@ func (c *Cache) rotateLocked(now time.Time) error {
 	}
 	s, err := openSealed(c.dir, c.cur)
 	if err != nil {
-		return err
-	}
-	if err := c.dat.Close(); err != nil {
-		s.close()
-		return err
+		// The .dat is the truth: an .idx of the partition still open would
+		// hide every later write from a restart in a later hour.
+		return errors.Join(err, os.Remove(c.path(c.cur, ".idx")))
 	}
 	c.sealed = append(c.sealed, s)
+	// s reads the .dat through its own handle, so a failed Close of the
+	// write handle is reported but does not stop the rotation.
+	closeErr := c.dat.Close()
 	if err := c.openPartition(name); err != nil {
-		c.dat = nil // closed: Put and Get report ErrClosed rather than panic
-		return err
+		// Without an open partition nothing can be written: the cache answers
+		// ErrClosed until it is opened again, and Open rebuilds everything.
+		c.dat = nil
+		return errors.Join(closeErr, err)
 	}
 	// An expired partition leaves the list even if removing its files fails,
 	// so one bad file cannot stop every later expiry.
@@ -221,7 +224,7 @@ func (c *Cache) rotateLocked(now time.Time) error {
 		c.sealed = c.sealed[1:]
 		errs = append(errs, s.close(), c.remove(s.name))
 	}
-	return errors.Join(errs...)
+	return errors.Join(append(errs, closeErr)...)
 }
 
 // Put stores value under key. It does not fsync: this is a cache, and losing
@@ -235,18 +238,19 @@ func (c *Cache) Put(key string, value []byte) error {
 	if err := c.rotateLocked(c.now()); err != nil {
 		return err
 	}
-	hash := keyHash(key)
-	rec := encodeRecord(hash, value)
-	if c.end+int64(len(rec)) > maxPartitionBytes {
+	size := int64(recordHeaderSize + len(value))
+	if c.end+size > maxPartitionBytes {
 		return fmt.Errorf("%s: %w", c.cur, ErrPartitionFull)
 	}
+	hash := keyHash(key)
+	rec := encodeRecord(hash, value)
 	// On error end does not move, so the next record overwrites what this
 	// one left.
 	if _, err := c.dat.WriteAt(rec, c.end); err != nil {
 		return err
 	}
 	c.mem[hash] = entry{hash: hash, off: uint32(c.end), length: uint32(len(value))}
-	c.end += int64(len(rec))
+	c.end += size
 	return nil
 }
 
